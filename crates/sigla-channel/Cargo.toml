@@ -1,0 +1,35 @@
+[package]
+name = "sigla-channel"
+description = "End-to-end encrypted, multiplexed channel over an untrusted relay (Noise NK, P-256)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/sigla-channel"
+readme = "README.md"
+keywords = ["noise", "encryption", "channel", "multiplexing", "relay"]
+categories = ["cryptography", "network-programming", "asynchronous"]
+# The integration tests read `vectors/` at the repository root, which is outside the package.
+include = ["src/**/*.rs", "README.md", "LICENSE"]
+
+[dependencies]
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
+flate2 = "1"
+thiserror = "2"
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
+zeroize = { version = "1", default-features = false, features = ["alloc"] }
+
+[dev-dependencies]
+hex = "0.4"
+proptest = { version = "1.12", default-features = false, features = ["std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# An independent Noise implementation, only to compare bytes with. Never a normal
+# dependency: see "Why the handshake is written by hand" in AGENTS.md.
+snow = { version = "0.10.3", default-features = false, features = ["std", "p256"] }
+tokio = { version = "1", features = ["full", "test-util"] }
+
+[lints]
+workspace = true

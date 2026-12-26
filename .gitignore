@@ -1,0 +1,20 @@
+/target/
+/fuzz/target/
+/fuzz/artifacts/
+/fuzz/corpus/
+/.tools/
+node_modules/
+/packages/*/dist/
+*.tgz
+__screenshots__/
+
+# Key material never belongs in this repository. The vectors in `vectors/` use the
+# private scalars 1 to 4 and are public on purpose.
+*.p12
+*.p8
+*.key
+*.pem
+.env
+.env.*
+.npmrc
+.vitest/

@@ -1,0 +1,20 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["eslint", "typescript", "import", "unicorn", "oxc", "vitest"],
+  "categories": { "correctness": "error", "suspicious": "error", "perf": "error" },
+  "options": { "typeAware": true, "reportUnusedDisableDirectives": "error" },
+  "env": { "builtin": true, "es2024": true },
+  "ignorePatterns": ["dist/**"],
+  "rules": {
+    // A protocol sends and receives in order.
+    "eslint/no-await-in-loop": "off",
+    // Style preferences that would move small helpers away from their only use.
+    "unicorn/consistent-function-scoping": "off",
+    "eslint/no-shadow": "off",
+    "vitest/no-conditional-expect": "off",
+    // Tests read their own vector files and build deliberately wrong options.
+    "typescript/no-unsafe-type-assertion": "off",
+    // The conformance cases assert by themselves, without a test framework.
+    "vitest/expect-expect": "off"
+  }
+}

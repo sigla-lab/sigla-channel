@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# Every check CI runs: CI calls this same script, one group per job.
+#
+#   scripts/check                 all groups
+#   scripts/check rust npm        only these
+#
+# Groups: rust, npm, browser, fuzz. FUZZ_SECONDS sets the time per fuzz target.
+# Runs every check of a group even when one fails, then lists the failures.
+set -euo pipefail
+. "$(dirname "$0")/lib.sh"
+
+[ $# -gt 0 ] || set -- rust npm browser fuzz
+
+failed=()
+run() { # <name> <command...>
+  local name=$1
+  shift
+  echo "==> $name"
+  "$@" || failed+=("$name")
+}
+
+PACKAGE=packages/sigla-channel
+in_package() { (cd "$PACKAGE" && "$@"); }
+
+versions_match() {
+  local crate npm
+  crate=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
+  npm=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$PACKAGE/package.json")
+  [ -n "$crate" ] && [ "$crate" = "$npm" ] && return
+  echo "the crate is $crate and the npm package is $npm; they are released together" >&2
+  return 1
+}
+
+licenses_match() {
+  cmp LICENSE crates/sigla-channel/LICENSE && cmp LICENSE "$PACKAGE/LICENSE"
+}
+
+# Compares the public API with the newest release on crates.io. Before the first
+# release there is nothing to compare with, and only that case is skipped: a 404
+# from the index. Any other answer fails, so the check cannot disappear quietly.
+semver() {
+  local status
+  status=$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' \
+    https://index.crates.io/si/gl/sigla-channel) || return 1
+  case "$status" in
+    200) cargo-semver-checks semver-checks --package sigla-channel ;;
+    404) echo "sigla-channel is not on crates.io yet: no baseline, skipped" ;;
+    *)
+      echo "crates.io index answered $status" >&2
+      return 1
+      ;;
+  esac
+}
+
+rust() {
+  scripts/install-tools cargo-deny cargo-semver-checks
+  run "versions match" versions_match
+  run "licenses match" licenses_match
+  run "cargo fmt" cargo fmt --all --check
+  # The library must not be able to panic; the tests may.
+  run "cargo clippy (library)" cargo clippy --workspace --lib --locked -- -D warnings
+  run "cargo clippy (tests)" cargo clippy --workspace --all-targets --locked -- -D warnings \
+    -A clippy::unwrap_used -A clippy::expect_used -A clippy::panic \
+    -A clippy::unreachable -A clippy::indexing_slicing
+  run "cargo test" cargo test --workspace --locked
+  run "cargo doc" env RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
+  run "cargo deny" cargo-deny --workspace --locked check
+  run "cargo semver-checks" semver
+  # Builds the crate from the files that would be published, and nothing else.
+  run "cargo package" cargo package --package sigla-channel --locked --allow-dirty
+}
+
+install_npm() {
+  command -v node >/dev/null || die "Node.js is required: https://nodejs.org"
+  in_package npm ci --no-fund --no-audit
+}
+
+npm_checks() {
+  install_npm
+  run "oxfmt" in_package npm run --silent format:check
+  run "tsc" in_package npm run --silent types:check
+  run "oxlint" in_package npm run --silent lint
+  run "vitest" in_package npm run --silent test
+  run "npm audit" in_package npm audit --omit=dev
+  run "npm package" scripts/check-npm-package
+}
+
+browser() {
+  install_npm
+  if [ -n "${CI:-}" ]; then
+    in_package npx playwright install --with-deps --only-shell chromium
+  else
+    in_package npx playwright install --only-shell chromium
+  fi
+  run "vitest (Chromium)" in_package npm run --silent test:browser
+}
+
+# cargo-fuzz has no --locked, so a stale lockfile is caught here.
+fuzz_lockfile() {
+  cargo metadata --manifest-path fuzz/Cargo.toml --locked --format-version 1 >/dev/null
+}
+
+fuzz() {
+  scripts/install-tools cargo-fuzz
+  local host target
+  host=$(rustc -vV | sed -n 's/^host: //p')
+  # Sanitizers are unstable. This allows them on the pinned toolchain instead of
+  # pinning a nightly as well, and only for the fuzz build.
+  export RUSTC_BOOTSTRAP=1
+  run "fuzz: format" cargo fmt --manifest-path fuzz/Cargo.toml --check
+  run "fuzz: lockfile" fuzz_lockfile
+  run "fuzz: build" cargo-fuzz build --target "$host"
+  for target in codecs handshake mux; do
+    run "fuzz: $target" cargo-fuzz run --target "$host" "$target" -- \
+      -max_total_time="${FUZZ_SECONDS:-15}" -max_len=8192 -rss_limit_mb=2048 -print_final_stats=1
+  done
+}
+
+use_pinned_toolchain
+PATH=$ROOT/.tools/bin:$PATH
+for group in "$@"; do
+  case "$group" in
+    rust | browser | fuzz) "$group" ;;
+    npm) npm_checks ;;
+    *) die "unknown group $group" ;;
+  esac
+done
+
+if [ ${#failed[@]} -gt 0 ]; then
+  echo
+  echo "FAILED:"
+  printf '  %s\n' "${failed[@]}"
+  exit 1
+fi
+echo
+echo "all checks passed: $*"

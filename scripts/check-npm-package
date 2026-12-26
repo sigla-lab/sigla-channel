@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Packs the npm package, installs the tarball in an empty project, and uses it
+# from there: every entry point, the conformance suite, and the types. The
+# repository's own tests import the sources, so they cannot see a packaging
+# mistake.
+set -euo pipefail
+. "$(dirname "$0")/lib.sh"
+
+package=$ROOT/packages/sigla-channel
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+(cd "$package" && npm pack --silent --pack-destination "$tmp" >/dev/null)
+"$package/node_modules/.bin/publint" run --strict "$tmp"/sigla-channel-*.tgz
+
+mkdir "$tmp/consumer"
+cd "$tmp/consumer"
+echo '{ "name": "consumer", "private": true, "type": "module" }' >package.json
+npm install --silent --no-fund --no-audit "$tmp"/sigla-channel-*.tgz
+
+cat >main.ts <<'TS'
+import {
+  acceptResponder,
+  type ChannelCrypto,
+  ChannelError,
+  createMemoryCarrierPair,
+  type DeviceSigner,
+  openInitiator,
+} from "sigla-channel";
+import { channelCryptoConformance, type ConformanceSubject } from "sigla-channel/conformance";
+import { derToDeviceSignature } from "sigla-channel/device-signature";
+import { MAX_STREAMS } from "sigla-channel/limits";
+import { webCrypto } from "sigla-channel/web-crypto";
+
+const provider = webCrypto(crypto.subtle);
+const generic: ChannelCrypto = provider;
+const keyPair = await generic.generateDhKeyPair();
+const key = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, [
+  "sign",
+  "verify",
+]);
+const device: DeviceSigner = {
+  publicKey: new Uint8Array(await crypto.subtle.exportKey("raw", key.publicKey)),
+  sign: async (bytes) =>
+    new Uint8Array(
+      await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key.privateKey, bytes),
+    ),
+};
+const subject: ConformanceSubject = { crypto: provider, importDhKeyPair: () => keyPair };
+if (channelCryptoConformance(subject).length === 0) throw new Error("Empty suite.");
+const environmentId = "package-check";
+const [client, host] = createMemoryCarrierPair();
+const [initiator, responder] = await Promise.all([
+  openInitiator(client, {
+    crypto: provider,
+    environmentKey: { environmentId, publicKey: keyPair.publicKey },
+    device,
+  }),
+  acceptResponder(host, {
+    crypto: provider,
+    environmentKey: { environmentId, keyPair },
+    verifyDevice: () => "trusted",
+  }),
+]);
+await responder.authenticated;
+initiator.close();
+
+let code: string | undefined;
+try {
+  derToDeviceSignature(new Uint8Array());
+} catch (error) {
+  code = error instanceof Error ? error.name : undefined;
+}
+if (code !== "DeviceSignatureError" || MAX_STREAMS !== 128)
+  throw new Error("Unexpected exports.");
+if (!((await responder.closed) instanceof ChannelError)) throw new Error("Unexpected close reason.");
+console.log("the packed package completes a handshake");
+TS
+cat >conformance.mjs <<'JS'
+import { createECDH } from "node:crypto";
+
+import { channelCryptoConformance } from "sigla-channel/conformance";
+import { webCrypto } from "sigla-channel/web-crypto";
+
+const provider = webCrypto(crypto.subtle);
+const ecdh = { name: "ECDH", namedCurve: "P-256" };
+
+async function importDhKeyPair(scalar) {
+  const key = createECDH("prime256v1");
+  key.setPrivateKey(scalar);
+  const point = key.getPublicKey();
+  const [x, y, d] = [point.subarray(1, 33), point.subarray(33), Buffer.from(scalar)].map((part) =>
+    part.toString("base64url"),
+  );
+  const jwk = { kty: "EC", crv: "P-256", x, y, d };
+  return provider.dhKeyPair({
+    publicKey: await crypto.subtle.importKey("raw", point, ecdh, true, []),
+    privateKey: await crypto.subtle.importKey("jwk", jwk, ecdh, false, ["deriveBits"]),
+  });
+}
+
+const cases = channelCryptoConformance({ crypto: provider, importDhKeyPair });
+for (const { name, run } of cases) {
+  await run().catch((cause) => {
+    throw new Error(`conformance: ${name}`, { cause });
+  });
+}
+if (cases.length < 23) throw new Error("The packed suite is missing its vectors.");
+console.log(`the packed conformance suite passes (${cases.length} cases)`);
+JS
+# Node removes the types itself.
+node main.ts
+node conformance.mjs
+"$package/node_modules/.bin/tsc" --noEmit --strict --exactOptionalPropertyTypes \
+  --module nodenext --target es2023 --lib es2023,dom --types "" main.ts
