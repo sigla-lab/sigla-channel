@@ -1,0 +1,85 @@
+{
+  "name": "sigla-channel",
+  "version": "0.1.0",
+  "description": "End-to-end encrypted, multiplexed channel over an untrusted relay (Noise NK, P-256).",
+  "keywords": [
+    "encryption",
+    "multiplexing",
+    "noise",
+    "p-256",
+    "relay",
+    "webcrypto"
+  ],
+  "homepage": "https://github.com/sigla-lab/sigla-channel#readme",
+  "bugs": "https://github.com/sigla-lab/sigla-channel/issues",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sigla-lab/sigla-channel.git",
+    "directory": "packages/sigla-channel"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./web-crypto": {
+      "types": "./dist/web-crypto.d.ts",
+      "default": "./dist/web-crypto.js"
+    },
+    "./device-signature": {
+      "types": "./dist/device-signature.d.ts",
+      "default": "./dist/device-signature.js"
+    },
+    "./limits": {
+      "types": "./dist/limits.d.ts",
+      "default": "./dist/limits.js"
+    },
+    "./conformance": {
+      "types": "./dist/conformance.d.ts",
+      "default": "./dist/conformance.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "lint": "oxlint --deny-warnings",
+    "prepack": "npm run build",
+    "test": "vitest run --project node",
+    "test:browser": "vitest run --project browser",
+    "types:check": "tsc --noEmit",
+    "vectors:write": "SIGLA_VECTORS=write vitest run --project node golden"
+  },
+  "dependencies": {
+    "fflate": "^0.8.3"
+  },
+  "devDependencies": {
+    "@noble/ciphers": "2.5.0",
+    "@noble/curves": "2.4.0",
+    "@noble/hashes": "2.5.1",
+    "@types/node": "26.6.12",
+    "@vitest/browser-playwright": "5.1.1",
+    "oxfmt": "0.80.0",
+    "oxlint": "1.95.0",
+    "oxlint-tsgolint": "7.0.2008",
+    "playwright": "1.65.1",
+    "publint": "0.3.25",
+    "tsdown": "0.23.7",
+    "typescript": "7.0.2",
+    "vitest": "5.1.1"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

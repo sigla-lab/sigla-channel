@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Installs the pinned cargo-deny, cargo-semver-checks and cargo-fuzz into
+# .tools/bin. scripts/check calls this with the tools it needs.
+#
+# To upgrade a tool, change its version and take the new checksums from the
+# release page of the upstream repository.
+set -euo pipefail
+. "$(dirname "$0")/lib.sh"
+
+DENY_VERSION=0.22.3
+SEMVER_VERSION=0.52.0
+FUZZ_VERSION=0.13.2
+
+case "$(uname -s)-$(uname -m)" in
+  Darwin-arm64)
+    target=aarch64-apple-darwin
+    deny_sha=be9bf38764d7b87998a27cd1897e507161bd6ac18fca12609cb292b6853ba4c9
+    semver_sha=5fcfc7bdf38a7c123c0b423d94300814aefd4169cac330423bebcb5383fe8548
+    fuzz_sha=
+    ;;
+  Linux-x86_64)
+    target=x86_64-unknown-linux-musl
+    deny_sha=f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+    semver_sha=4fc67b86b97db25d0bb8b0b0b90210cdf59289c19af5b2ab75e1f6b6c2afc771
+    fuzz_sha=b5b704018b63e0f151c17a057ac53b5111e1db545d1b9f72fee79f08a545931c
+    ;;
+  Linux-aarch64)
+    target=aarch64-unknown-linux-musl
+    deny_sha=7058ed596d0c395c793f8b9da2a5f9c1701bcf80988bead0e3774b30fc15b68d
+    semver_sha=f340ac692d9f58cfafd4e272546fd08f48b87c2080ec575a695bfc7c494c4471
+    fuzz_sha=
+    ;;
+  *) die "no pinned tools for $(uname -s)-$(uname -m)" ;;
+esac
+
+bin=.tools/bin
+mkdir -p "$bin"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+install_tool() { # <binary> <version> <url> <sha256> <path in archive>
+  # The version is recorded here because the tools report it in different ways.
+  [ -x "$bin/$1" ] && [ "$(cat "$bin/$1.version" 2>/dev/null)" = "$2" ] && return
+  echo "downloading $3"
+  curl -fsSL --retry 3 --proto '=https' -o "$tmp/$1.tar.gz" "$3"
+  local actual
+  if command -v sha256sum >/dev/null; then
+    actual=$(sha256sum "$tmp/$1.tar.gz" | cut -d' ' -f1)
+  else
+    actual=$(shasum -a 256 "$tmp/$1.tar.gz" | cut -d' ' -f1)
+  fi
+  [ "$actual" = "$4" ] || die "checksum mismatch for $3: got $actual"
+  mkdir -p "$tmp/$1"
+  tar -xzf "$tmp/$1.tar.gz" -C "$tmp/$1"
+  install -m 755 "$tmp/$1/$5" "$bin/$1"
+  echo "$2" >"$bin/$1.version"
+}
+
+for tool in "$@"; do
+  case "$tool" in
+    cargo-deny)
+      name=cargo-deny-$DENY_VERSION-$target
+      install_tool cargo-deny "$DENY_VERSION" \
+        "https://github.com/EmbarkStudios/cargo-deny/releases/download/$DENY_VERSION/$name.tar.gz" \
+        "$deny_sha" "$name/cargo-deny"
+      ;;
+    cargo-semver-checks)
+      install_tool cargo-semver-checks "$SEMVER_VERSION" \
+        "https://github.com/obi1kenobi/cargo-semver-checks/releases/download/v$SEMVER_VERSION/cargo-semver-checks-$target.tar.gz" \
+        "$semver_sha" cargo-semver-checks
+      ;;
+    cargo-fuzz)
+      if [ -n "$fuzz_sha" ]; then
+        install_tool cargo-fuzz "$FUZZ_VERSION" \
+          "https://github.com/rust-fuzz/cargo-fuzz/releases/download/$FUZZ_VERSION/cargo-fuzz-$FUZZ_VERSION-$target.tar.gz" \
+          "$fuzz_sha" cargo-fuzz
+      elif [ "$(cat "$bin/cargo-fuzz.version" 2>/dev/null)" != "$FUZZ_VERSION" ]; then
+        # Upstream has no binary for this platform.
+        use_pinned_toolchain
+        cargo install cargo-fuzz --version "$FUZZ_VERSION" --locked --force --root .tools
+        echo "$FUZZ_VERSION" >"$bin/cargo-fuzz.version"
+      fi
+      ;;
+    *) die "unknown tool $tool" ;;
+  esac
+done

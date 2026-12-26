@@ -15,5 +15,5 @@ Please include:
 
 ## Supported versions
 
-Nothing has been released yet. This section will list supported versions
-once there is a release.
+Nothing has been released yet. Once there is a release, fixes go into the
+newest one.

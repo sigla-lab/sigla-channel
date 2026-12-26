@@ -1,0 +1,7 @@
+# These cover `#[test]` functions and `#[cfg(test)]` modules only. Helpers in
+# `tests/` are covered by the relaxed second pass in scripts/check.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+future-size-threshold = 8192
